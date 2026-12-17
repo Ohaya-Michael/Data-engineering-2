@@ -1,0 +1,8 @@
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.0          # run `pre-commit autoupdate` to move to the latest
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format

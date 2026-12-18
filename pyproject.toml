@@ -9,8 +9,10 @@ dependencies = [
     "numpy>=2.0.2",
     "pandas>=2.3.3",
     "polars>=1.36.1",
+    "psycopg[binary]>=3.2.13",
     "pyarrow>=21.0.0",
     "seaborn>=0.13.2",
+    "sqlalchemy>=2.0.59",
 ]
 
 [project.scripts]

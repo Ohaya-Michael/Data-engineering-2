@@ -1,0 +1,10 @@
+# .dockerignore: keeps data and local environments out of the build
+raw/
+lake/
+.venv/
+.git/
+notebooks/
+__pycache__/
+*.duckdb
+mlruns/
+mlartifacts/

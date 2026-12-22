@@ -4,7 +4,7 @@
 
 A hands-on data engineering and data science project built on **NYC yellow-taxi trips** (2,964,624 trips in January 2024). The project grows module by module: tested Python, SQL analytics, then containers and Postgres, and later a lakehouse, Spark, dbt, orchestration, streaming, machine learning and MLOps. Each module leaves working code in this one repository.
 
-**Current state:** Foundations F1 to F3 are complete. The cleaner is tested and runs as a command and in a container, the SQL module answers seven business questions, a Compose stack bulk-loads all trips into Postgres, every push runs CI on GitHub, and cleaned data is stored in Amazon S3. Next up: F4, maths and statistics.
+**Current state:** Foundations F1 to F3 and the first data engineering module, DE1, are complete. The cleaner is tested and runs as a command and in a container, the SQL module answers seven business questions, a Compose stack bulk-loads all trips into Postgres, every push runs CI on GitHub, and cleaned data is stored in Amazon S3. On top of the raw trips sits a Kimball star schema with a history-keeping zone dimension. Next up: DE2, file formats and the lakehouse.
 
 ## What is in the repository today
 
@@ -16,6 +16,7 @@ A hands-on data engineering and data science project built on **NYC yellow-taxi 
 | **Container** | Multi-stage Docker image of the cleaner | `Dockerfile`, `.dockerignore` |
 | **Database stack** | Postgres 16 and pgAdmin in Docker Compose | `docker-compose.yml` |
 | **Bulk loader** | Streams the Parquet file into Postgres with `COPY`, 200,000 rows at a time, keeping integer columns nullable | `src/data_course/load_pg.py` |
+| **Star schema (DE1)** | A dimensional model in Postgres: `fct_trip` (one row per completed trip) with date, zone and payment dimensions. The zone dimension keeps every historical version (SCD type 2) | `sql/de1_*.sql`, `docs/model.md` |
 | **Task runner** | One entry point for setup, the database stack, loading, tests and linting | `Makefile` |
 | **Quality gates** | pytest, Ruff lint and format, pre-commit hooks | `tests/`, `.pre-commit-config.yaml` |
 | **Continuous integration** | GitHub Actions runs lint and tests, and builds the Docker image, on every push and pull request | `.github/workflows/ci.yml` |
@@ -40,7 +41,14 @@ data-course/
 │   ├── cli.py              taxi-clean command
 │   └── load_pg.py          Parquet -> Postgres bulk loader (COPY)
 ├── tests/                  pytest suite
-├── sql/                    DuckDB queries, README with results, images/
+├── sql/
+│   ├── 00_views.sql, f2_step*.sql    F2: DuckDB analytics (README with results, images/)
+│   ├── de1_dims.sql                  DE1: date and payment dimensions
+│   ├── de1_zone_setup.sql            DE1: zone dimension and staging table
+│   ├── de1_zone_merge.sql            DE1: SCD2 merge, safe to rerun
+│   ├── de1_fact.sql                  DE1: fact table, rerunnable, filters impossible trips
+│   └── de1_queries.sql               DE1: example analyses on the star schema
+├── docs/model.md           grain statement and star schema diagram
 ├── notebooks/              exploration, one notebook per module
 ├── raw/                    downloaded source data (not in Git)
 ├── lake/                   generated data (not in Git)
@@ -129,6 +137,32 @@ pgAdmin runs at http://localhost:8081. If port 5432 is already used by another P
 export PG_URL="postgresql+psycopg://de:de@127.0.0.1:5434/course"
 ```
 
+### Build the star schema (DE1)
+
+Run in this order, with the stack up and `yellow_trips` loaded. The `db` service mounts `./raw` read-only at `/raw`, so Postgres can read the zone lookup CSV.
+
+```bash
+PSQL="docker compose exec -T db psql -U de -d course"
+
+$PSQL < sql/de1_dims.sql                     # dim_date (2023–2026) and dim_payment
+$PSQL < sql/de1_zone_setup.sql               # dim_zone and stg_zone (once)
+docker compose exec db psql -U de -d course \
+  -c "\copy stg_zone FROM '/raw/taxi_zone_lookup.csv' CSV HEADER"     # COPY 265
+$PSQL < sql/de1_zone_merge.sql               # SCD2 merge; rerun whenever the lookup changes
+$PSQL < sql/de1_fact.sql                     # fct_trip for January 2024
+$PSQL -P pager=off < sql/de1_queries.sql     # example analyses
+```
+
+To see SCD type 2 at work, rename a zone in staging and merge again. The dimension then holds both versions, and each trip joins to the name that was valid on its pickup date:
+
+```bash
+docker compose exec db psql -U de -d course -c "UPDATE stg_zone SET zone='JFK Intl' WHERE zone_id=132"
+$PSQL < sql/de1_zone_merge.sql               # UPDATE 1, INSERT 0 1
+docker compose exec db psql -U de -d course -c "SELECT * FROM dim_zone WHERE zone_id=132 ORDER BY zone_sk"
+```
+
+To browse the tables in pgAdmin (http://localhost:8081), register a server with host `db`, port `5432`, user and password `de`.
+
 ### Tests and checks
 
 ```bash
@@ -169,7 +203,28 @@ Bucket names are global across AWS, so use your own name. The account is an AWS 
 - **`COPY` for bulk loads.** Multi-row `INSERT` statements hit Postgres's limit of 65,535 parameters per statement and are slow. `COPY` loads 200,000 rows per batch without that limit.
 - **Credentials never touch the repository.** AWS keys live in `~/.aws/credentials`, the Postgres address comes from the `PG_URL` environment variable, and `.env` is ignored by Git. The CLI uses a programmatic-only IAM user, and the sign-in is protected with MFA.
 - **Guardrails before resources.** The spend limit was set before the first bucket, and every cloud resource has a matching delete command.
+- **Grain first.** The fact table's grain was written down before any SQL: one row per completed trip. Every column is either a fact measured at that grain or a key to a dimension.
+- **Surrogate keys and history (SCD type 2).** Zones get a surrogate key per version, plus `valid_from`, `valid_to` and `is_current`. A renamed zone closes the old row and opens a new one, so old trips keep the name that was true then.
+- **Validate before the fact table.** The raw data contains meter glitches of several hundred thousand miles. The fact load keeps only plausible trips (under 200 miles, under 3 hours, total under $5,000), which also keeps every value inside its column's `NUMERIC` precision.
+- **Every script can be rerun.** The fact script drops and rebuilds its table, and the SCD2 merge changes nothing when nothing changed. Rerunning is always safe.
 - **Nullable integers end to end.** Columns such as `passenger_count` have missing values. Loading them as pandas `Int64` keeps them integers in Postgres instead of floats like `6.0`.
+
+## What I learned
+
+**DE1: data modelling and warehousing**
+- The difference between OLTP and OLAP modelling, and why analytics tables are denormalised into stars
+- Declaring the grain of a fact table and separating facts from dimensions
+- Generating a date dimension with `generate_series` instead of maintaining it by hand
+- Implementing SCD type 2 with an idempotent `UPDATE` + `INSERT` merge, and joining facts to the version valid on the event date
+- Why the first versions of a dimension need a `valid_from` before any change happens (back-dating)
+- Reading Postgres errors such as `numeric field overflow` as data-quality signals rather than type problems
+- Running SQL in a container three ways: a file with `psql -T <`, inline with `-c`, and interactively, plus pgAdmin's Query Tool
+
+**F3: Linux, Git, Docker and the cloud**
+- Multi-stage Docker builds, `.dockerignore`, and why the image needs `README.md` for the package build
+- Compose networking: services reach each other by name (`db`), the host reaches them through mapped ports
+- Bulk-loading Postgres with `COPY`, and its 65,535-parameter limit for multi-row `INSERT`
+- AWS account security (MFA, a programmatic-only IAM user) and service control policies that restrict regions
 
 ## Roadmap
 
@@ -178,8 +233,10 @@ Bucket names are global across AWS, so use your own name. The account is an AWS 
 | F1 | Python for data: package, cleaning, tests, CLI | Done |
 | F2 | SQL from basics to window functions and query plans | Done |
 | F3 | Linux, Git, Docker, Postgres, CI, cloud basics | Done |
-| F4 | Maths and statistics in NumPy | Next |
-| DE1–DE8 | Modelling, lakehouse, Spark, dbt, Airflow, Kafka, Terraform, data quality | Planned |
+| F4 | Maths and statistics in NumPy | Planned |
+| DE1 | Data modelling: star schema, SCD type 2, fact loading | Done |
+| DE2 | Storage, file formats and the lakehouse (Parquet, Delta, Iceberg, MinIO) | Next |
+| DE3–DE8 | Spark, dbt, Airflow, Kafka, Terraform, data quality | Planned |
 | DS1–DS8 | EDA, experiments, ML, forecasting, deep learning, LLMs, MLOps | Planned |
 | I1–I2 | Feature store, responsible data | Planned |
 

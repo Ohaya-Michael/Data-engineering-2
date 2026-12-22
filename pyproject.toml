@@ -11,6 +11,7 @@ dependencies = [
     "polars>=1.36.1",
     "psycopg[binary]>=3.2.13",
     "pyarrow>=21.0.0",
+    "scipy>=1.13.1",
     "seaborn>=0.13.2",
     "sqlalchemy>=2.0.59",
 ]

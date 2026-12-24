@@ -1,0 +1,8 @@
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: yellow_trips
+      - name: weather_hourly
+        loaded_at_field: "cast(time as timestamp)"
+        freshness: {warn_after: {count: 400, period: day}}

@@ -17,3 +17,4 @@ __pycache__/
 .env
 mlruns/
 mlartifacts/
+.ipynb_checkpoints/

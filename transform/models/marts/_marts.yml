@@ -1,0 +1,21 @@
+# models/marts/_marts.yml
+models:
+  - name: fct_trips
+    description: One row per completed yellow-taxi trip, cleaned and enriched.
+    columns:
+      - name: trip_id
+        description: Surrogate key from vendor, times, zones and total.
+        data_tests: [unique, not_null]
+      - name: pickup_zone_id
+        data_tests:
+          - relationships: {to: ref('taxi_zone_lookup'), field: locationid}
+      - name: payment_type
+        data_tests:
+          - accepted_values: {values: [0, 1, 2, 3, 4, 5, 6], quote: false}
+      - name: duration_min
+        data_tests:
+          - dbt_utils.accepted_range: {min_value: 1, max_value: 180}
+  - name: mart_hourly_demand_weather
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [hour_ts, pickup_borough]

@@ -1,0 +1,8 @@
+# snapshots/zones_snapshot.yml   (dbt 1.9+ YAML snapshots)
+snapshots:
+  - name: zones_snapshot
+    relation: ref('taxi_zone_lookup')
+    config:
+      unique_key: locationid
+      strategy: check
+      check_cols: [borough, zone, service_zone]

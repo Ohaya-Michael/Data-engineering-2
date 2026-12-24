@@ -1,0 +1,1 @@
+select * from {{ ref('fct_trips') }} where pickup_at > current_timestamp

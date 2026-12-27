@@ -5,6 +5,9 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
+    "confluent-kafka>=2.16.2",
+    "dagster>=1.12.1",
+    "dagster-webserver>=1.12.1",
     "dbt-duckdb>=1.10.0",
     "deltalake>=1.2.1",
     "dlt[duckdb]>=1.12.1",

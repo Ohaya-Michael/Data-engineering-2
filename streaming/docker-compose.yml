@@ -1,0 +1,31 @@
+# streaming/docker-compose.yml
+services:
+  redpanda:
+    image: redpandadata/redpanda:latest
+    command: [redpanda, start, --overprovisioned, --smp, "1", --memory, 1G,
+              --kafka-addr, "internal://0.0.0.0:29092,external://0.0.0.0:9092",
+              --advertise-kafka-addr, "internal://redpanda:29092,external://localhost:9092"]
+
+    ports: ["9092:9092"]
+  console:
+    image: redpandadata/console:latest
+    environment: {KAFKA_BROKERS: "redpanda:29092"}
+    ports: ["8082:8080"]
+    depends_on: [redpanda]
+
+# add to streaming/docker-compose.yml
+  pg:
+    image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment: {POSTGRES_USER: de, POSTGRES_PASSWORD: de, POSTGRES_DB: fleet}
+    ports: ["5433:5432"]
+  connect:
+    image: quay.io/debezium/connect:latest
+    environment:
+      BOOTSTRAP_SERVERS: redpanda:29092
+      GROUP_ID: "1"
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_status
+    ports: ["8083:8083"]
+    depends_on: [redpanda, pg]

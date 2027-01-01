@@ -4,7 +4,7 @@
 
 A hands-on data engineering and data science project built on **NYC yellow-taxi trips** (2,964,624 trips in January 2024). The project grows module by module: tested Python, SQL analytics, then containers and Postgres, and later a lakehouse, Spark, dbt, orchestration, streaming, machine learning and MLOps. Each module leaves working code in this one repository.
 
-**Current state:** Foundations F1 to F3 and the data engineering modules DE1 to DE3 are complete. The cleaner is tested and runs as a command and in a container, the SQL module answers seven business questions, a Compose stack bulk-loads all trips into Postgres, every push runs CI on GitHub, and cleaned data is stored in Amazon S3. On top of the raw trips sits a Kimball star schema with a history-keeping zone dimension (DE1). The data is also stored as partitioned Parquet, Delta and Iceberg tables, locally and in S3-compatible object storage (DE2), and processed with Apache Spark, including broadcast joins, skew fixes and a comparison with DuckDB and Polars (DE3). Next up: DE4, ingestion and transformation with dlt and dbt.
+**Current state:** Foundations F1 to F3 and the data engineering modules DE1 to DE7 are complete. The cleaner is tested and runs as a command and in a container, the SQL module answers seven business questions, a Compose stack bulk-loads all trips into Postgres, every push runs CI on GitHub, and cleaned data is stored in Amazon S3. On top of the raw trips sits a Kimball star schema with a history-keeping zone dimension (DE1). The data is also stored as partitioned Parquet, Delta and Iceberg tables, locally and in S3-compatible object storage (DE2), and processed with Apache Spark, including broadcast joins, skew fixes and a comparison with DuckDB and Polars (DE3). Weather from an API and the trips are loaded with dlt and transformed and tested with dbt (DE4), a monthly Airflow pipeline loads and rebuilds everything idempotently with backfills (DE5), ride events stream through Redpanda (Kafka) into Spark Structured Streaming, with Postgres changes captured by Debezium (DE6), and the cloud side is code: Terraform builds the S3 lake, IAM access and Athena, and the same dbt models run on Snowflake, for a month's cost of $0.00 (DE7). Next up: DE8, data quality and contracts.
 
 ## What is in the repository today
 
@@ -19,6 +19,10 @@ A hands-on data engineering and data science project built on **NYC yellow-taxi 
 | **Lakehouse storage (DE2)** | A benchmark of CSV vs Parquet codecs; date-partitioned Parquet with partition pruning; a Delta table with time travel, schema evolution, `MERGE` and compaction; an Iceberg table with a local catalog; MinIO as local S3 | `src/data_course/bench_formats.py`, `notebooks/de2.ipynb`, `docker-compose.yml` |
 | **Spark batch processing (DE3)** | PySpark over six months of trips: lazy plans, broadcast joins, a skewed join fixed by broadcast, salting and Adaptive Query Execution, partitioned output, and the same aggregation timed in DuckDB and Polars | `notebooks/de3.ipynb` |
 | **Star schema (DE1)** | A dimensional model in Postgres: `fct_trip` (one row per completed trip) with date, zone and payment dimensions. The zone dimension keeps every historical version (SCD type 2) | `sql/de1_*.sql`, `docs/model.md` |
+| **ELT with dlt and dbt (DE4)** | dlt loads hourly NYC weather from the Open-Meteo API (merge on time, safe to rerun); dbt builds staging, intermediate and mart models in DuckDB, with tests, docs and a zone snapshot (SCD type 2) | `ingest/`, `transform/` |
+| **Orchestration (DE5)** | An Airflow DAG per month: extract, load, `dbt build`, with retries, alerts and a 6-month backfill; the same pipeline as Dagster assets | `orchestration/` |
+| **Streaming (DE6)** | Redpanda (Kafka API) in Docker; a producer and consumer group; 5-minute windows with watermarks in Spark Structured Streaming; late events on purpose; Debezium change data capture from Postgres | `streaming/` |
+| **Infrastructure as code (DE7)** | Terraform module for versioned, encrypted, private S3 buckets (bronze, gold), least-privilege IAM, a Glue database and Athena over the lake; remote state in S3; Snowflake as a cloud warehouse running the same dbt models | `infra/`, `transform/profiles.yml` |
 | **Task runner** | One entry point for setup, the database stack, loading, tests and linting | `Makefile` |
 | **Quality gates** | pytest, Ruff lint and format, pre-commit hooks | `tests/`, `.pre-commit-config.yaml` |
 | **Continuous integration** | GitHub Actions runs lint and tests, and builds the Docker image, on every push and pull request | `.github/workflows/ci.yml` |
@@ -55,6 +59,31 @@ data-course/
 ├── notebooks/
 │   ├── de2.ipynb           DE2: partitioning, Delta, Iceberg, MinIO / S3
 │   └── de3.ipynb           DE3: Spark plans, joins, skew, partitioned output
+├── ingest/
+│   ├── weather.py          DE4: dlt resource, Open-Meteo hourly weather (merge)
+│   └── trips.py            DE4: raw trips into DuckDB, one file at a time
+├── transform/              DE4: dbt project (DuckDB locally, Snowflake in DE7)
+│   ├── models/staging/     sources, stg_trips, stg_weather
+│   ├── models/intermediate/  int_trips_enriched
+│   ├── models/marts/       fct_trips (incremental), mart_hourly_demand_weather
+│   ├── snapshots/          zones_snapshot (SCD type 2)
+│   ├── seeds/              taxi_zone_lookup.csv
+│   ├── tests/              singular tests
+│   └── profiles.yml        targets: dev (DuckDB) and snowflake
+├── orchestration/          DE5
+│   ├── Dockerfile          Airflow image with dbt-duckdb
+│   ├── dags/               hello_taxi.py, taxi_monthly.py (+ .airflowignore)
+│   └── dagster_defs.py     the same pipeline as Dagster assets
+├── streaming/              DE6
+│   ├── docker-compose.yml  Redpanda, console, Postgres (logical WAL), Debezium Connect
+│   ├── producer.py, consumer.py
+│   ├── windows.py          Spark Structured Streaming: windows and watermarks
+│   └── late.py             late events on purpose
+├── infra/                  DE7: Terraform
+│   ├── modules/lake_bucket/  versioned, encrypted, private S3 bucket
+│   ├── main.tf, variables.tf, versions.tf, access.tf, backend.tf
+│   └── terraform.tfvars    prefix and region (not in Git)
+├── warehouse.duckdb        DE4/DE5: the local warehouse (not in Git)
 ├── raw/                    downloaded source data (not in Git)
 ├── lake/                   generated data (not in Git)
 │   ├── bench/              DE2: the same data as CSV and Parquet (snappy, zstd)
@@ -64,7 +93,7 @@ data-course/
 │   └── gold/daily_borough/ DE3: Spark output, partitioned by pickup_date
 ├── Dockerfile              image of the cleaner
 ├── .dockerignore
-├── docker-compose.yml      Postgres, pgAdmin and MinIO (local S3)
+├── docker-compose.yml      Postgres, pgAdmin, MinIO (local S3) and Airflow
 ├── Makefile                one entry point for common tasks
 ├── .pre-commit-config.yaml Ruff checks before every commit
 ├── pyproject.toml, uv.lock dependencies, managed with uv
@@ -81,7 +110,7 @@ data-course/
 - The [DuckDB CLI](https://duckdb.org/docs/installation/) for the SQL module
 - `make` (`sudo apt install make`)
 - Java 17 or 21 for Spark (`sudo apt install openjdk-17-jdk-headless`)
-- For the cloud step only: an AWS account and the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+- For the cloud steps: an AWS account and the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), [Terraform](https://developer.hashicorp.com/terraform/install) 1.10+, and a [Snowflake trial](https://signup.snowflake.com) (30 days, $400 of credits, no card)
 
 ### Install and get the data
 
@@ -207,6 +236,100 @@ uv run jupyter lab                              # notebooks/de3.ipynb
 
 While the notebook's kernel runs, the Spark UI at http://localhost:4040 shows jobs, stages, shuffles and the task-time spread of the skewed join. The daily borough aggregate is written to `lake/gold/daily_borough/`, partitioned by `pickup_date`.
 
+### ELT with dlt and dbt (DE4)
+
+```bash
+uv run python ingest/weather.py 2024-01-01 2024-06-30   # hourly weather -> raw.weather_hourly (rerun-safe)
+uv run python ingest/trips.py                           # raw trips -> raw.yellow_trips
+cd transform
+uv run dbt deps --profiles-dir .
+uv run dbt seed --profiles-dir .
+uv run dbt snapshot --profiles-dir .
+uv run dbt build --profiles-dir .                       # models and tests
+uv run dbt docs generate --profiles-dir . && uv run dbt docs serve --profiles-dir . --port 8085
+```
+
+`.dbtignore` keeps Jupyter's `.ipynb_checkpoints` copies out of the project, otherwise dbt finds every model twice.
+
+### Orchestration with Airflow (DE5)
+
+```bash
+echo "AIRFLOW_UID=$(id -u)" >> .env               # the container runs as your user and can write the project
+docker compose up -d --build airflow              # UI at http://localhost:8089
+docker compose exec airflow cat /opt/airflow/simple_auth_manager_passwords.json.generated
+docker compose exec airflow airflow dags test taxi_monthly 2024-01-01   # one month, full output
+docker compose exec airflow airflow dags unpause taxi_monthly           # catch-up runs Jan–Jun
+docker compose exec airflow airflow dags list-runs taxi_monthly
+```
+
+Each run downloads the month (skipped if present), replaces that month's rows in `raw.yellow_trips`, and runs `dbt build --no-partial-parse`. Rerunning a month gives identical tables.
+
+### Streaming with Redpanda, Spark and Debezium (DE6)
+
+```bash
+docker compose -f streaming/docker-compose.yml up -d    # Redpanda, console (http://localhost:8080), Postgres, Connect
+uv run python streaming/producer.py                     # ride events -> topic "rides"
+uv run python streaming/consumer.py                     # a consumer group reading them
+uv run spark-submit --packages org.apache.spark:spark-sql-kafka-0-10_2.13:<spark version> streaming/windows.py
+uv run python streaming/late.py                         # late events: counted or dropped by the watermark
+```
+
+Redpanda has two listeners: `localhost:9092` for programs on the host and `redpanda:29092` for containers such as Kafka Connect. Debezium is registered through the Connect REST API on port 8083 and writes every change to `public.vehicles` to the topic `fleet.public.vehicles`.
+
+### Infrastructure as code with Terraform (DE7)
+
+```bash
+cd infra
+printf 'prefix = "michael-admin"\nregion = "eu-north-1"\n' > terraform.tfvars   # not in Git
+terraform init && terraform fmt -recursive && terraform validate
+terraform plan
+terraform apply                       # bronze and gold buckets, IAM, Glue database, Athena
+aws s3 cp ../raw/yellow_tripdata_2024-01.parquet s3://michael-admin-bronze/trips/
+```
+
+In Athena (console region `eu-north-1`), set the query result location to `s3://michael-admin-gold/athena-results/`, then run `CREATE EXTERNAL TABLE yellow_trips ... LOCATION 's3://michael-admin-bronze/trips/'` and query it in place.
+
+### A cloud warehouse: Snowflake (DE7)
+
+In a Snowsight SQL file: create `course_wh` (X-Small, auto-suspend 60 s), database `COURSE`, schema `RAW`, the Parquet file format with `USE_LOGICAL_TYPE = TRUE`, and a stage. Upload the month through **Ingestion → Add data → Load files into a Stage**, then create the table with `INFER_SCHEMA(..., IGNORE_CASE => TRUE)` and `COPY INTO` (2,964,624 rows). The same dbt project then builds in Snowflake:
+
+```bash
+uv add dbt-snowflake
+export SNOWFLAKE_PASSWORD='...'        # only in the terminal, never in a file
+cd transform
+uv run dbt debug --target snowflake --profiles-dir .
+uv run dbt build --target snowflake --select +fct_trips --profiles-dir .
+```
+
+### Clean-up and cost (DE7)
+
+```bash
+aws s3 rm s3://michael-admin-bronze --recursive
+aws s3 rm s3://michael-admin-gold --recursive
+cd infra && terraform plan -destroy && terraform destroy
+aws s3 ls | grep michael-admin        # nothing left
+aws ce get-cost-and-usage --time-period Start=2026-12-01,End=2026-12-31 \
+  --granularity MONTHLY --metrics UnblendedCost
+```
+
+Cost Explorer's result for December 2026:
+
+```json
+{
+  "ResultsByTime": [
+    {
+      "TimePeriod": {"Start": "2026-12-01", "End": "2026-12-31"},
+      "Total": {"UnblendedCost": {"Amount": "0", "Unit": "USD"}},
+      "Groups": [],
+      "Estimated": true
+    }
+  ],
+  "DimensionValueAttributes": []
+}
+```
+
+**The whole AWS side of the course, buckets, IAM, Glue, Athena and the data in S3, cost $0.00 for the month**, because the data stayed small, Athena scanned only megabytes, and every resource was destroyed after use. The figure is marked `Estimated` until AWS closes the month. Snowflake ran on the trial's free credits.
+
 ### Tests and checks
 
 ```bash
@@ -255,9 +378,46 @@ Bucket names are global across AWS, so use your own name. The account is an AWS 
 - **The right engine for the size.** Six months (about 20 million rows) take seconds in DuckDB and Polars on a laptop. Spark is for data or concurrency that outgrows one machine, or for platforms that already run Spark.
 - **Broadcast small tables, fix skew.** Joining trips to the 265-row zone table is a broadcast join, so the big table is never shuffled for it. Hot zones such as the airports overload one task in a plain sort-merge join; broadcasting, salting or AQE's skew handling spreads the work.
 - **Every script can be rerun.** The fact script drops and rebuilds its table, and the SCD2 merge changes nothing when nothing changed. Rerunning is always safe.
+- **ELT, not ETL.** Raw data lands untouched (`raw` schema); every change happens in versioned, tested dbt models on top, so a bug fix means re-running models, not re-downloading data.
+- **Portable SQL.** Engine-specific functions go through dbt macros (`dbt.datediff`), so the same models build in DuckDB and Snowflake.
+- **Idempotent orchestration.** Each Airflow run replaces exactly one month (`DELETE` + `INSERT` by source file), so retries, reruns and backfills never duplicate data.
+- **Event time, not arrival time.** Streaming windows use the ride's own timestamp, and a watermark decides how long to wait for late events: completeness traded against latency.
+- **Infrastructure as code, with guardrails.** Every cloud resource is in Terraform, buckets are versioned, encrypted and private, IAM grants only what each job needs, Athena has a scan limit, and `terraform destroy` leaves nothing behind.
+- **Secrets stay out of files.** The Snowflake password comes from an environment variable, Terraform settings from an ignored `terraform.tfvars`, Airflow's user ID from `.env`.
 - **Nullable integers end to end.** Columns such as `passenger_count` have missing values. Loading them as pandas `Int64` keeps them integers in Postgres instead of floats like `6.0`.
 
 ## What I learned
+
+**DE7: infrastructure as code and the cloud warehouse**
+- Terraform's cycle: `init`, `fmt`, `validate`, `plan`, `apply`, `destroy`, and reading a plan before applying it
+- Writing a reusable module with variables and outputs, and HCL's block syntax (a one-line block may hold only one argument)
+- Remote state in S3 with a lock file, so two people cannot apply at the same time
+- Least-privilege IAM, a Glue database and Athena querying Parquet in place, including setting a query result location
+- Working inside an AWS organisation: service control policies that allow only some regions, fixed by putting the region in `terraform.tfvars`
+- Snowflake: warehouses that suspend themselves, stages, `INFER_SCHEMA`, `COPY INTO`, and two loading traps: case-sensitive column names (`IGNORE_CASE => TRUE`) and Parquet timestamps read as numbers (`USE_LOGICAL_TYPE = TRUE`)
+- Running one dbt project against two engines with targets, and keeping SQL portable with dbt macros
+- Checking the bill with Cost Explorer: **$0.00 for December 2026**
+
+**DE6: streaming**
+- Kafka's model with Redpanda: topics, partitions, keys, offsets and consumer groups
+- Spark Structured Streaming: event-time windows, watermarks, output modes and checkpoints
+- What happens to late events, measured on purpose
+- Change data capture: Postgres logical replication, Debezium on Kafka Connect, and reading `before`/`after` change events
+- Docker networking for Kafka: advertised listeners, one for containers (`redpanda:29092`) and one for the host (`localhost:9092`)
+
+**DE5: orchestration**
+- Airflow's TaskFlow API, schedules, catch-up and backfills, retries and failure callbacks
+- Making a pipeline idempotent per month, so reruns give identical tables
+- Debugging Airflow: `dags test`, task logs, "Upstream Failed", and run history (`dags delete`, `tasks clear`)
+- Container pitfalls: file permissions (`AIRFLOW_UID`), Jupyter checkpoint copies picked up as DAGs (`.airflowignore`), absolute paths, and dbt's partial-parse cache shared between host and container (`--no-partial-parse`)
+- The same pipeline as Dagster assets and partitions, and how the two tools think differently
+
+**DE4: ingestion and transformation**
+- dlt resources with merge disposition, so API loads are safe to rerun
+- A dbt project in layers: sources, staging, intermediate and marts, with seeds, packages and incremental models
+- Generic and singular tests, documentation, and `dbt build` as run-plus-test
+- Snapshots for SCD type 2 without writing the merge by hand
+- dbt profiles and targets, and keeping notebook checkpoint copies out with `.dbtignore`
 
 **DE3: batch processing with Spark**
 - Spark's model: a driver, executors and partitions; lazy transformations versus actions that start jobs
@@ -301,14 +461,17 @@ Bucket names are global across AWS, so use your own name. The account is an AWS 
 | DE1 | Data modelling: star schema, SCD type 2, fact loading | Done |
 | DE2 | Storage, file formats and the lakehouse (Parquet, Delta, Iceberg, MinIO) | Done |
 | DE3 | Batch processing with Spark (joins, skew, partitioning) | Done |
-| DE4 | Ingestion and transformation: dlt and dbt | Next |
-| DE5–DE8 | Airflow, Kafka, Terraform, data quality | Planned |
+| DE4 | Ingestion and transformation: dlt and dbt | Done |
+| DE5 | Orchestration: Airflow and Dagster | Done |
+| DE6 | Streaming: Redpanda/Kafka, Spark Structured Streaming, Debezium CDC | Done |
+| DE7 | Cloud and infrastructure as code: Terraform, S3, Athena, Snowflake | Done |
+| DE8 | Data quality, contracts and observability | Next |
 | DS1–DS8 | EDA, experiments, ML, forecasting, deep learning, LLMs, MLOps | Planned |
 | I1–I2 | Feature store, responsible data | Planned |
 
 ## Data source
 
-NYC Taxi & Limousine Commission, [TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), and the TLC taxi zone lookup table.
+NYC Taxi & Limousine Commission, [TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), and the TLC taxi zone lookup table. Hourly weather from [Open-Meteo](https://open-meteo.com/) (historical weather API).
 
 ## Author
 

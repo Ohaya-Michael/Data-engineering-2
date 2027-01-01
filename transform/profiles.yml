@@ -1,8 +1,17 @@
-
 transform:
   target: dev
   outputs:
-    dev: 
-      type: duckdb 
-      path: ../warehouse.duckdb 
+    dev:
+      type: duckdb
+      path: ../warehouse.duckdb
+      threads: 4
+    snowflake:
+      type: snowflake
+      account: EHEBEHF-XL91984
+      user: OHAYAMIC
+      password: "{{ env_var('SNOWFLAKE_PASSWORD') }}"
+      role: ACCOUNTADMIN
+      warehouse: COURSE_WH
+      database: COURSE
+      schema: ANALYTICS
       threads: 4

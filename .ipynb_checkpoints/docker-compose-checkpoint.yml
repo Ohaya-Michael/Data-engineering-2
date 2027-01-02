@@ -27,6 +27,15 @@ services:
         - "9001:9001"
       volumes:
         - miniodata:/data
+  
+  airflow:
+    build: ./orchestration
+    command: standalone
+    ports: ["8089:8080"]
+    environment:
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/orchestration/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    volumes: ["./:/opt/project"]
 
   pgadmin:
     image: dpage/pgadmin4

@@ -1,21 +1,42 @@
-# models/marts/_marts.yml
+# transform/models/marts/_marts.yml
 models:
   - name: fct_trips
     description: One row per completed yellow-taxi trip, cleaned and enriched.
+    config:
+      contract: {enforced: true}      # dbt refuses to build if a column is missing, extra or of another type
+      on_schema_change: fail          # required for an incremental model with a contract
     columns:
       - name: trip_id
         description: Surrogate key from vendor, times, zones and total.
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - {name: vendor_id, data_type: integer}
+      - {name: pickup_at, data_type: timestamp, constraints: [{type: not_null}]}
+      - {name: dropoff_at, data_type: timestamp}
       - name: pickup_zone_id
+        data_type: integer
         data_tests:
-          - relationships: {to: ref('taxi_zone_lookup'), field: locationid}
+          - relationships: {arguments: {to: ref('taxi_zone_lookup'), field: locationid}}
+      - {name: dropoff_zone_id, data_type: integer}
       - name: payment_type
+        data_type: integer
         data_tests:
-          - accepted_values: {values: [0, 1, 2, 3, 4, 5, 6], quote: false}
+          - accepted_values: {arguments: {values: [0, 1, 2, 3, 4, 5, 6], quote: false}}
+      - {name: distance_mi, data_type: double}
+      - {name: fare, data_type: double}
+      - {name: tip, data_type: double}
+      - {name: total, data_type: double}
+      - {name: pickup_hour_ts, data_type: timestamp}
       - name: duration_min
+        data_type: double
         data_tests:
-          - dbt_utils.accepted_range: {min_value: 1, max_value: 180}
+          - dbt_utils.accepted_range: {arguments: {min_value: 1, max_value: 180}}
+      - {name: pickup_borough, data_type: varchar}
+      - {name: pickup_zone, data_type: varchar}
+
   - name: mart_hourly_demand_weather
     data_tests:
       - dbt_utils.unique_combination_of_columns:
-          combination_of_columns: [hour_ts, pickup_borough]
+          arguments:
+            combination_of_columns: [hour_ts, pickup_borough]

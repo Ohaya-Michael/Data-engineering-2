@@ -1,0 +1,14 @@
+# contracts/fct_trips.yml
+dataset: fct_trips
+owner: data-platform@yourco.example
+description: One row per completed yellow-taxi trip.
+sla:
+  freshness: data for day D is available by D+1 06:00 UTC
+  completeness: daily row count within ±40% of the trailing 28-day median
+schema:
+  - {name: trip_id, type: varchar, required: true, unique: true}
+  - {name: pickup_at, type: timestamp, required: true}
+  - {name: pickup_zone_id, type: integer, required: true, references: dim_zone.zone_id}
+  - {name: total, type: double, required: true, min: 0}
+pii: none
+breaking_changes: announced 30 days ahead in #data-announcements
